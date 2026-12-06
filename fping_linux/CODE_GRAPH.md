@@ -1,6 +1,6 @@
 # Code Graph — fping_linux
 
-> Generated via `code-graph` skill. High-performance asynchronous fping ICMP reachability engine, Linux telemetry console, and PySide6 UI graph.
+> High-performance asynchronous `fping` ICMP reachability engine, pure-Python telemetry/reporting core, and PySide6 NOC console.
 
 ---
 
@@ -11,42 +11,47 @@ flowchart TD
     subgraph Application Entry & Shell
         APP["fping_linux.py (PingMonitorApp: QMainWindow)"]
         CONF["fping_linux_config.json (Engine Configuration)"]
-        PROBES["fping_linux_probes.py (ICMP, TCP, HTTP Probes & DNS)"]
+        CORE["fping_linux_core.py (Zero-Qt Telemetry State & CSV/XLSX/TXT Exports)"]
+        PROBES["fping_linux_probes.py (fping Runner, AsyncICMPSession & DNSResolver)"]
     end
 
     subgraph Sidebar Cockpit
         HUD["MetricCard (Vitals Matrix HUD)"]
-        FLEET["Target Fleet Console (Preset Chips, Host Input)"]
+        FLEET["Target Fleet Console (Preset Chips, Host Input, Import)"]
         PARAMS["Engine Timing & Buffer (SpinBoxes, Intervals)"]
         CTA["Start/Stop Engine Trigger (QPushButton#primaryBtn)"]
         EXPORT["Reports & Storage (CSV, XLSX, TXT, Clear)"]
     end
 
-    subgraph Telemetry Core
+    subgraph Telemetry Views
         STREAM["Telemetry Matrix Stream (Active Hosts QTableWidget)"]
-        INCIDENT["Incident Monitor (Unreachable Table)"]
-        CHART["LatencyTelemetryOscilloscope (Custom QPainter Canvas)"]
+        INCIDENT["Incident Monitor (down_table QTableWidget)"]
+        CHART["LatencyChart (Custom QPainter Oscilloscope)"]
     end
 
     subgraph Background Concurrency
-        ENGINE["ProbeThread / QThreadPool"]
-        FPING["fping Subprocess (Linux Native / Fallback)"]
+        TASK["ProbeTask (QRunnable + ProbeSignals)"]
+        ENGINE["ProbeEngine (Asyncio Orchestrator)"]
+        FPING["fping 5.0+ Subprocess / AsyncICMPSession Fallback"]
     end
 
     subgraph Specialized Dialogs
-        DETAIL["HostDetailDialog (Detailed Statistics)"]
-        DNS_DLG["DNSIssuesDialog (DNS Anomaly Resolution)"]
+        DETAIL["HostDetailDialog (Lifetime Stats, RFC 3550 Jitter & Timeline)"]
+        DNS_DLG["DNSIssuesDialog (Isolated DNS Failures Inspector)"]
     end
 
     APP --> CONF
+    APP --> CORE
     APP --> PROBES
     APP --> HUD & FLEET & PARAMS & CTA & EXPORT
     APP --> STREAM & INCIDENT & CHART
     APP --> DETAIL & DNS_DLG
-    CTA -->|Launches / Stops| ENGINE
+    CTA -->|Starts / Stops| TASK
+    TASK --> ENGINE
     ENGINE --> FPING
-    FPING -->>|Pipes stdout/stderr| ENGINE
-    ENGINE -->>|Signals| APP
+    FPING -->>|Batched ProbeResult| TASK
+    TASK -->>|batch_completed / finished| APP
+    APP -->|record_probe_result| CORE
     APP -->|Repaints & Updates Rows| STREAM & INCIDENT & CHART & HUD
 ```
 
@@ -56,14 +61,17 @@ flowchart TD
 
 | Class / Symbol | File | Role & Key Responsibilities |
 | :--- | :--- | :--- |
-| `PingMonitorApp` | `fping_linux.py` | Main application controller, UI event loop, widget orchestration, style system |
-| `LatencyChart` | `fping_linux.py` | High-frequency oscilloscope plotting min/avg/max latency waveforms via `QPainter` |
-| `MetricCard` | `fping_linux.py` | Modern card displaying KPIs (Total Targets, Reachability, Avg RTT, Loss) |
-| `HostDetailDialog` | `fping_linux.py` | Target breakdown inspector (jitter, standard deviation, loss percentage, uptime) |
-| `DNSIssuesDialog` | `fping_linux.py` | Unresolved host diagnosis, resolver latency, and failover DNS advice |
-| `BrandIconWidget` | `fping_linux.py` | Native squircle SVG branding renderer with green accent |
-| `ICMPProbe` | `fping_linux_probes.py` | Low-level asynchronous socket and fping binary communication layer |
-| `DNSResolver` | `fping_linux_probes.py` | Fast asynchronous host-to-IP resolution with caching and error trap |
+| `PingMonitorApp` (`FpingLinuxApp`) | `fping_linux.py` | Main PySide6 window, live table/chart/incident coordination, atomic config I/O, host import |
+| `LatencyChart` | `fping_linux.py` | 20-host `QPainter` oscilloscope with stable per-host colors, `0.0ms` support, and `None` drop ticks |
+| `MetricCard` | `fping_linux.py` | Cockpit KPI card (Monitored Targets, Reachability %, Average RTT, Global ICMP Loss) |
+| `HostDetailDialog` | `fping_linux.py` | Per-target live inspector (lifetime min/max/avg, RFC 3550 jitter, dynamic down banner, last-50 log) |
+| `DNSIssuesDialog` | `fping_linux.py` | Unresolved hostname inspector with live search, clipboard copy, and sanitized CSV/TXT export |
+| `SortableTableWidgetItem` | `fping_linux.py` | Numeric-aware `QTableWidgetItem` storing `Qt.UserRole` sort keys prior to display updates |
+| `create_host_record` / `record_probe_result` | `fping_linux_core.py` | Zero-Qt per-host state validation, `None` loss sentinel recording, and DNS/down timestamps |
+| `export_summary_txt` / `export_report_csv` / `export_report_xlsx` | `fping_linux_core.py` | Atomic report writers with CSV/XLSX formula-injection neutralization and Excel row-cap protection |
+| `ProbeEngine` / `ProbeTask` | `fping_linux_probes.py` | Cancellable asyncio `fping -l` runner with bounded `stderr` drain, DNS recovery, and `QRunnable` bridge |
+| `AsyncICMPSession` | `fping_linux_probes.py` | Multiplexed dual-stack IPv4/IPv6 raw & datagram ICMP fallback with payload token verification |
+| `DNSResolver` | `fping_linux_probes.py` | Dual-stack async DNS resolver with bounded stale-cache grace, negative caching, and stop-event cancellation |
 
 ---
 
@@ -73,26 +81,28 @@ flowchart TD
 sequenceDiagram
     participant User
     participant UI as PingMonitorApp
-    participant Worker as Background Engine
-    participant Binary as fping (Linux CLI)
-    participant Chart as LatencyChart
-    
+    participant Task as ProbeTask / ProbeEngine
+    participant Backend as fping -l / AsyncICMPSession
+    participant Core as fping_linux_core
+
     User->>UI: Configure Params & Click [▶ Start fping]
-    UI->>UI: Validate targets, disable editable inputs
-    UI->>Worker: spawn_fping_process(targets, gap, payload, period)
-    Worker->>Binary: Exec fping -c -D -p ...
-    loop Telemetry Stream
-        Binary-->>Worker: "8.8.8.8 : [0], 64 bytes, 14.2 ms"
-        Worker-->>UI: emit signal_telemetry_batch(results)
-        UI->>UI: update_table_row(host, latency, loss)
-        UI->>Chart: append_sample(host, rtt), repaint()
-        UI->>UI: update_vitals_hud()
+    UI->>UI: normalize_targets(), disable inputs & preset chips
+    UI->>Task: QThreadPool.start(ProbeTask(..., emit_individual=False))
+    Task->>Task: DNSResolver.pre_resolve_all(stop_event)
+    Task->>Backend: Spawn fping -l -e (or AsyncICMPSession)
+    loop Batched Telemetry (50ms flusher)
+        Backend-->>Task: Echo Reply / Timeout / Unreachable
+        Task-->>UI: signals.batch_completed(run_id, batch)
+        UI->>Core: record_probe_result(data, result)
+        UI->>UI: update_row() (preserving active search filter)
+    end
+    loop 1s Dashboard Timer
+        UI->>UI: Sort table, sync down_table (sorting paused), repaint LatencyChart & KPIs
     end
     User->>UI: Click [■ Stop fping]
-    UI->>Worker: terminate()
-    Worker->>Binary: SIGINT / SIGKILL
-    Worker-->>UI: emit signal_finished
-    UI->>UI: Re-enable inputs, update status bar to 'IDLE'
+    UI->>Task: request_stop() (cancels DNS, recovery tasks, & fping)
+    Task-->>UI: signals.finished(run_id)
+    UI->>UI: Re-enable controls & atomic export buttons
 ```
 
 ---
@@ -101,6 +111,6 @@ sequenceDiagram
 
 | Component | Upstream Caller | Downstream Affected | Test Suite |
 | :--- | :--- | :--- | :--- |
-| `apply_style()` | Theme toggle, init | All widgets, tables, dialogs, charts | `pytest fping_linux/tests/test_ui_verification.py` |
-| `fping_linux_probes.py` | `PingMonitorApp.start()` | Process parsing, target validation, DNS check | `pytest fping_linux/tests/test_fping_linux.py` |
-| `start_btn` Layout | `sidebar_layout` | User workflow, tab indexing, UI order | Verified via offscreen grab test |
+| `fping_linux_core.py` | `PingMonitorApp`, headless scripts | Telemetry math, `latencies` (`None` loss), TXT/CSV/XLSX exports | `pytest fping_linux/tests/test_fping_linux.py` |
+| `fping_linux_probes.py` | `PingMonitorApp.toggle_monitoring()` | `normalize_targets`, `DNSResolver`, `fping` CLI, `AsyncICMPSession` | `pytest fping_linux/tests/test_fping_linux.py` |
+| `fping_linux.py` | Desktop user / CLI launch | Tables, `LatencyChart`, dialogs, CSV/TXT import, JSON config | `pytest fping_linux/tests/test_ui_verification.py` |

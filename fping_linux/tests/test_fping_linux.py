@@ -596,7 +596,7 @@ class TestDNSIssuesIsolationAndUI(unittest.TestCase):
         target = "recovered.example"
         win.host_data[target] = {
             "sent": 3, "received": 2, "checks": 3,
-            "latencies": [10.0, 0, 12.0], "latency_count": 2,
+            "latencies": [10.0, None, 12.0], "latency_count": 2,
             "latency_sum": 22.0, "min_latency": 10.0, "max_latency": 12.0,
             "last_status": "Connected", "last_error": None,
             "consecutive_fails": 0, "last_down_time": "2026-10-03 12:00:01",
@@ -647,7 +647,7 @@ class TestDNSIssuesIsolationAndUI(unittest.TestCase):
         target = "recovered.example"
         win.host_data[target] = {
             "sent": 3, "received": 2, "checks": 3,
-            "latencies": [10.0, 0, 12.0], "latency_count": 2,
+            "latencies": [10.0, None, 12.0], "latency_count": 2,
             "latency_sum": 22.0, "min_latency": 10.0, "max_latency": 12.0,
             "last_status": "Connected", "last_error": None,
             "consecutive_fails": 0, "last_down_time": "2026-10-03 12:00:01",
@@ -688,7 +688,7 @@ class TestDNSIssuesIsolationAndUI(unittest.TestCase):
         target = "recovered.example"
         win.host_data[target] = {
             "sent": 2, "received": 1, "checks": 2,
-            "latencies": [10.0, 0], "latency_count": 1,
+            "latencies": [10.0, None], "latency_count": 1,
             "latency_sum": 10.0, "min_latency": 10.0, "max_latency": 10.0,
             "last_status": "Connected", "last_error": None,
             "consecutive_fails": 0, "last_down_time": "2026-10-03 12:00:01",
@@ -829,6 +829,115 @@ class TestDNSIssuesIsolationAndUI(unittest.TestCase):
 
         win.is_monitoring = False
         win.close()
+
+    def test_zero_ms_localhost_vs_none_packet_loss_sentinel(self):
+        from fping_linux import HostDetailDialog
+        from fping_linux_core import create_host_record, record_probe_result
+
+        rec = create_host_record("127.0.0.1")
+        record_probe_result(rec, ProbeResult("Connected", 0.0))
+        record_probe_result(rec, ProbeResult("No ICMP Reply", None))
+        record_probe_result(rec, ProbeResult("Connected", 0.0))
+        self.assertEqual(list(rec["latencies"]), [0.0, None, 0.0])
+        # Dropped packet (None) must NOT inject artificial jitter between two 0.0ms replies!
+        self.assertEqual(calculate_rfc3550_jitter(list(rec["latencies"])), 0.0)
+
+        dlg = HostDetailDialog("127.0.0.1", rec, dark=True)
+        dlg.show()
+        self.app.processEvents()
+        self.assertEqual(dlg._stat_val_labels["Min Latency"].text(), "0.00 ms")
+        self.assertEqual(dlg._stat_val_labels["Recent Samples"].text(), "2")
+        self.assertTrue(dlg.down_banner.isVisible())
+        dlg.close()
+
+    def test_down_table_live_sort_does_not_overwrite_neighbor_host_cells(self):
+        from fping_linux_core import create_host_record, record_probe_result
+
+        win = PingMonitorApp()
+        win._msg = lambda *args, **kwargs: None
+        win._confirm = lambda *args: False
+        win.hosts = ["z-router.corp", "a-router.corp"]
+        for h in win.hosts:
+            win.host_data[h] = create_host_record(h)
+
+        record_probe_result(win.host_data["z-router.corp"], ProbeResult("No ICMP Reply"), timestamp="2026-12-05 10:00:01")
+        record_probe_result(win.host_data["a-router.corp"], ProbeResult("Unreachable"), timestamp="2026-12-05 10:00:02")
+        win.refresh_dashboard()
+
+        rows_by_host = {
+            win.down_table.item(r, 0).text(): [win.down_table.item(r, c).text() for c in range(5)]
+            for r in range(win.down_table.rowCount())
+        }
+        self.assertEqual(rows_by_host["a-router.corp"][1], "Unreachable")
+        self.assertEqual(rows_by_host["a-router.corp"][4], "2026-12-05 10:00:02")
+        self.assertEqual(rows_by_host["z-router.corp"][1], "No ICMP Reply")
+        self.assertEqual(rows_by_host["z-router.corp"][4], "2026-12-05 10:00:01")
+        win.close()
+
+    def test_csv_import_preserves_ip_substrings_and_parenthetical_labels(self):
+        import tempfile
+
+        win = PingMonitorApp()
+        win._msg = lambda *args, **kwargs: None
+        win.host_entry.clear()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # 1. Headerless CSV where first host contains "ip" ("wikipedia.org")
+            csv1 = Path(tmpdir) / "headerless.csv"
+            csv1.write_text("wikipedia.org,1.1.1.1\nsip.example.net,8.8.8.8\n", encoding="utf-8")
+            win._open_file_dialog = lambda *a, **kw: str(csv1)
+            win.import_hosts_from_file()
+            imported = [h.strip() for h in win.host_entry.text().split(",")]
+            self.assertEqual(imported, ["wikipedia.org", "1.1.1.1", "sip.example.net", "8.8.8.8"])
+
+            # 2. Headed CSV with "Description, Hostname" + parenthetical label in TXT
+            win.host_entry.clear()
+            csv2 = Path(tmpdir) / "headed.csv"
+            csv2.write_text("Description,Hostname\nPrimary VIP,core-gw.corp\n", encoding="utf-8")
+            win._open_file_dialog = lambda *a, **kw: str(csv2)
+            win.import_hosts_from_file()
+            self.assertEqual(win.host_entry.text(), "core-gw.corp")
+
+            txt1 = Path(tmpdir) / "labeled.txt"
+            txt1.write_text("# Core routers\n192.0.2.10 (Core Router)\n", encoding="utf-8")
+            win._open_file_dialog = lambda *a, **kw: str(txt1)
+            win.import_hosts_from_file()
+            self.assertEqual(win.host_entry.text(), "core-gw.corp, 192.0.2.10")
+        win.close()
+
+    def test_xlsx_formula_sanitization_and_dns_timestamp(self):
+        import tempfile
+        from openpyxl import load_workbook
+        from fping_linux_core import create_host_record, export_report_xlsx, record_probe_result
+
+        rec_ok = create_host_record("8.8.8.8")
+        record_probe_result(rec_ok, ProbeResult("Connected", 14.25), timestamp="2026-12-05 11:00:00")
+        rec_dns = create_host_record("bad.invalid")
+        record_probe_result(
+            rec_dns,
+            ProbeResult("DNS Error", error="=cmd|'/C calc'!A0", packet_sent=False),
+            timestamp="2026-12-05 11:00:05",
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xlsx_path = Path(tmpdir) / "safe.xlsx"
+            export_report_xlsx({"8.8.8.8": rec_ok, "bad.invalid": rec_dns}, xlsx_path)
+            wb = load_workbook(xlsx_path, data_only=False)
+            probe_rows = list(wb["Probe Details"].iter_rows(values_only=True))
+            # Numeric latency stays float, while formula-like error string is neutralized
+            ok_row = next(r for r in probe_rows[1:] if r[0] == "8.8.8.8")
+            self.assertEqual(ok_row[4], 14.25)
+            dns_sheet_rows = list(wb["DNS Failures"].iter_rows(values_only=True))
+            self.assertEqual(dns_sheet_rows[1][2], "2026-12-05 11:00:05")
+            self.assertTrue(str(dns_sheet_rows[1][3]).startswith("'="))
+
+    def test_async_icmp_session_ipv6_sockaddr_uses_port_zero(self):
+        from fping_linux_probes import AsyncICMPSession
+
+        sess = AsyncICMPSession(payload_size=2400)
+        self.assertGreaterEqual(sess._recv_buf_size(), 2656)
+        sockaddr_v4 = sess._build_sockaddr("127.0.0.1", is_v6=False)
+        self.assertEqual(sockaddr_v4, ("127.0.0.1", 0))
+        sockaddr_v6 = sess._build_sockaddr("::1", is_v6=True)
+        self.assertEqual(sockaddr_v6[1], 0)
 
 
 class TestCoreDecoupling(unittest.TestCase):

@@ -30,6 +30,7 @@ from fping_linux_core import (
     export_report_csv as write_csv_report,
     export_report_xlsx as write_xlsx_report,
     export_summary_txt as write_summary_txt,
+    get_dns_detected_time,
     is_down_status,
     record_probe_result,
     sanitize_csv_cell as _sanitize_csv_cell,
@@ -95,8 +96,6 @@ class SortableTableWidgetItem(QTableWidgetItem):
                 self.setData(Qt.UserRole, float("inf") if text in ("—", "-", "n/a") else 0.0)
 
     def set_value(self, text: str, sort_value: float | None = None):
-        if self.text() != text:
-            self.setText(text)
         if sort_value is not None:
             self.setData(Qt.UserRole, sort_value)
         elif self.numeric:
@@ -105,6 +104,8 @@ class SortableTableWidgetItem(QTableWidgetItem):
                 self.setData(Qt.UserRole, float(clean))
             except (ValueError, TypeError):
                 self.setData(Qt.UserRole, float("inf") if text in ("—", "-", "n/a") else 0.0)
+        if self.text() != text:
+            self.setText(text)
 
     def __lt__(self, other: object) -> bool:
         if self.numeric and getattr(other, "numeric", False):
@@ -160,12 +161,13 @@ class HostDetailDialog(QDialog):
         header.setObjectName("detailTitle")
         header_row.addWidget(header, 1)
 
-        status = self.data.get("last_status", "Unknown")
+        raw_status = self.data.get("last_status")
+        status = raw_status if raw_status else "Queued"
         if status == "Connected":
             status_color = "#3ecf8e" if self._dark else "#16a34a"
             status_bg = "rgba(62, 207, 142, 0.12)" if self._dark else "#dcfce7"
             status_border = "rgba(62, 207, 142, 0.35)" if self._dark else "#86efac"
-        elif status in ("Queued", "Idle", None):
+        elif status in ("Queued", "Idle"):
             status_color = "#9ca3af" if self._dark else "#64748b"
             status_bg = "rgba(156, 163, 175, 0.12)" if self._dark else "#f1f5f9"
             status_border = "rgba(156, 163, 175, 0.30)" if self._dark else "#cbd5e1"
@@ -195,22 +197,24 @@ class HostDetailDialog(QDialog):
         stats_layout.setContentsMargins(12, 12, 12, 12)
         stats_layout.setSpacing(10)
 
-        sent = self.data.get("sent", 0)
-        received = self.data.get("received", 0)
-        loss_pct = round(((sent - received) / sent) * 100, 1) if sent > 0 else None
-        valid_latencies = [l for l in self.data.get("latencies", []) if l > 0]
+        sent, received, loss_pct, min_lat, max_lat, avg_lat = compute_host_stats(self.data)
+        valid_latencies = [l for l in self.data.get("latencies", []) if l is not None and l >= 0]
+        if min_lat is None and valid_latencies:
+            min_lat = min(valid_latencies)
+            max_lat = max(valid_latencies)
+            avg_lat = sum(valid_latencies) / len(valid_latencies)
         stats = [
             ("Packets Sent", sent),
             ("Packets Received", received),
             ("Packet Loss", f"{loss_pct}%" if loss_pct is not None else "n/a"),
             ("Recent Samples", len(valid_latencies)),
         ]
-        if valid_latencies:
+        if min_lat is not None:
             rfc_jitter = calculate_rfc3550_jitter(valid_latencies)
             stats.extend([
-                ("Min Latency", f"{min(valid_latencies):.2f} ms"),
-                ("Max Latency", f"{max(valid_latencies):.2f} ms"),
-                ("Avg Latency", f"{sum(valid_latencies) / len(valid_latencies):.2f} ms"),
+                ("Min Latency", f"{min_lat:.2f} ms"),
+                ("Max Latency", f"{max_lat:.2f} ms"),
+                ("Avg Latency", f"{avg_lat:.2f} ms"),
                 ("RFC Jitter", f"{rfc_jitter:.2f} ms"),
             ])
         else:
@@ -245,18 +249,19 @@ class HostDetailDialog(QDialog):
 
         layout.addWidget(stats_frame)
 
-        self.down_banner = None
-        self.down_lbl = None
-        if self.data.get("last_down_time") and self.data.get("last_down_time") != "-":
-            self.down_banner = QFrame()
-            self.down_banner.setObjectName("detailDownBanner")
-            down_layout = QHBoxLayout(self.down_banner)
-            down_layout.setContentsMargins(12, 8, 12, 8)
-            self.down_lbl = QLabel(f"⚠️ Last Down Event Recorded: {self.data['last_down_time']}")
-            self.down_lbl.setTextFormat(Qt.PlainText)
-            self.down_lbl.setObjectName("detailDownLabel")
-            down_layout.addWidget(self.down_lbl)
-            layout.addWidget(self.down_banner)
+        has_down = bool(self.data.get("last_down_time") and self.data.get("last_down_time") != "-")
+        self.down_banner = QFrame()
+        self.down_banner.setObjectName("detailDownBanner")
+        down_layout = QHBoxLayout(self.down_banner)
+        down_layout.setContentsMargins(12, 8, 12, 8)
+        self.down_lbl = QLabel(
+            f"⚠️ Last Down Event Recorded: {self.data.get('last_down_time', '-')}"
+        )
+        self.down_lbl.setTextFormat(Qt.PlainText)
+        self.down_lbl.setObjectName("detailDownLabel")
+        down_layout.addWidget(self.down_lbl)
+        self.down_banner.setVisible(has_down)
+        layout.addWidget(self.down_banner)
 
         timeline_title = QLabel("TELEMETRY LOG STREAM (LAST 50 PROBES):")
         timeline_title.setTextFormat(Qt.PlainText)
@@ -293,12 +298,13 @@ class HostDetailDialog(QDialog):
         if not live:
             return
         self.data = live
-        status = self.data.get("last_status", "Unknown")
+        raw_status = self.data.get("last_status")
+        status = raw_status if raw_status else "Queued"
         if status == "Connected":
             status_color = "#3ecf8e" if self._dark else "#16a34a"
             status_bg = "rgba(62, 207, 142, 0.12)" if self._dark else "#dcfce7"
             status_border = "rgba(62, 207, 142, 0.35)" if self._dark else "#86efac"
-        elif status in ("Queued", "Idle", None):
+        elif status in ("Queued", "Idle"):
             status_color = "#9ca3af" if self._dark else "#64748b"
             status_bg = "rgba(156, 163, 175, 0.12)" if self._dark else "#f1f5f9"
             status_border = "rgba(156, 163, 175, 0.30)" if self._dark else "#cbd5e1"
@@ -318,22 +324,24 @@ class HostDetailDialog(QDialog):
             'font-family: -apple-system, "Segoe UI", "Ubuntu", sans-serif;'
         )
 
-        sent = self.data.get("sent", 0)
-        received = self.data.get("received", 0)
-        loss_pct = round(((sent - received) / sent) * 100, 1) if sent > 0 else None
-        valid_latencies = [l for l in self.data.get("latencies", []) if l > 0]
+        sent, received, loss_pct, min_lat, max_lat, avg_lat = compute_host_stats(self.data)
+        valid_latencies = [l for l in self.data.get("latencies", []) if l is not None and l >= 0]
+        if min_lat is None and valid_latencies:
+            min_lat = min(valid_latencies)
+            max_lat = max(valid_latencies)
+            avg_lat = sum(valid_latencies) / len(valid_latencies)
         stats = [
             ("Packets Sent", sent),
             ("Packets Received", received),
             ("Packet Loss", f"{loss_pct}%" if loss_pct is not None else "n/a"),
             ("Recent Samples", len(valid_latencies)),
         ]
-        if valid_latencies:
+        if min_lat is not None:
             rfc_jitter = calculate_rfc3550_jitter(valid_latencies)
             stats.extend([
-                ("Min Latency", f"{min(valid_latencies):.2f} ms"),
-                ("Max Latency", f"{max(valid_latencies):.2f} ms"),
-                ("Avg Latency", f"{sum(valid_latencies) / len(valid_latencies):.2f} ms"),
+                ("Min Latency", f"{min_lat:.2f} ms"),
+                ("Max Latency", f"{max_lat:.2f} ms"),
+                ("Avg Latency", f"{avg_lat:.2f} ms"),
                 ("RFC Jitter", f"{rfc_jitter:.2f} ms"),
             ])
         else:
@@ -347,11 +355,11 @@ class HostDetailDialog(QDialog):
             if k in self._stat_val_labels:
                 self._stat_val_labels[k].setText(str(v))
 
-        if self.data.get("last_down_time") and self.data.get("last_down_time") != "-":
-            if self.down_banner is not None:
-                self.down_banner.setVisible(True)
-                if self.down_lbl is not None:
-                    self.down_lbl.setText(f"⚠️ Last Down Event Recorded: {self.data['last_down_time']}")
+        has_down = bool(self.data.get("last_down_time") and self.data.get("last_down_time") != "-")
+        if self.down_banner is not None:
+            self.down_banner.setVisible(has_down)
+            if has_down and self.down_lbl is not None:
+                self.down_lbl.setText(f"⚠️ Last Down Event Recorded: {self.data['last_down_time']}")
 
         logs = self.data.get("timeline_stats", [])
         new_text = "\n".join(logs[-50:]) if logs else "No timeline logs available."
@@ -611,13 +619,9 @@ class DNSIssuesDialog(QDialog):
             self.table.insertRow(row)
 
             err_text = data.get("last_error") or "Name lookup failed after multiple checks"
-            timestamp = data.get("last_down_time")
+            timestamp = get_dns_detected_time(data)
             if not timestamp or timestamp == "-":
-                log_rows = data.get("log_rows")
-                if log_rows:
-                    timestamp = log_rows[-1][1]
-                else:
-                    timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+                timestamp = data.get("last_failed") or "-"
 
             col_host = SortableTableWidgetItem(host)
             col_host.setForeground(text_color)
@@ -697,7 +701,7 @@ class DNSIssuesDialog(QDialog):
             clipboard.setText(text)
             self.feedback_label.setText(f"✓ Copied {desc} to clipboard")
             self.feedback_label.setStyleSheet("color: #10b981; font-weight: 600; font-size: 11px;")
-            QTimer.singleShot(4000, lambda: self.feedback_label.setText(""))
+            QTimer.singleShot(4000, self, lambda: self.feedback_label.setText(""))
 
     def export_issues(self):
         if not self.dns_issues:
@@ -713,7 +717,14 @@ class DNSIssuesDialog(QDialog):
         if not path:
             return
         try:
-            is_csv = path.lower().endswith(".csv") or "CSV" in sel_filter
+            is_csv = path.lower().endswith(".csv") or ("CSV" in sel_filter and not path.lower().endswith(".txt"))
+            if is_csv and not path.lower().endswith(".csv"):
+                path += ".csv"
+            elif not is_csv and not path.lower().endswith(".txt"):
+                path += ".txt"
+            visible_rows = [
+                row for row in range(self.table.rowCount()) if not self.table.isRowHidden(row)
+            ]
             with open(path, "w", newline="", encoding="utf-8-sig" if is_csv else "utf-8") as f:
                 if is_csv:
                     writer = csv.writer(f)
@@ -723,35 +734,33 @@ class DNSIssuesDialog(QDialog):
                         "Error Details",
                         "Detected Timestamp",
                     ])
-                    for row in range(self.table.rowCount()):
-                        if not self.table.isRowHidden(row):
-                            writer.writerow([
-                                _sanitize_csv_cell(self.table.item(row, 0).text() if self.table.item(row, 0) else ""),
-                                _sanitize_csv_cell(self.table.item(row, 1).text() if self.table.item(row, 1) else ""),
-                                _sanitize_csv_cell(self.table.item(row, 2).text() if self.table.item(row, 2) else ""),
-                                _sanitize_csv_cell(self.table.item(row, 3).text() if self.table.item(row, 3) else ""),
-                            ])
+                    for row in visible_rows:
+                        writer.writerow([
+                            _sanitize_csv_cell(self.table.item(row, 0).text() if self.table.item(row, 0) else ""),
+                            _sanitize_csv_cell(self.table.item(row, 1).text() if self.table.item(row, 1) else ""),
+                            _sanitize_csv_cell(self.table.item(row, 2).text() if self.table.item(row, 2) else ""),
+                            _sanitize_csv_cell(self.table.item(row, 3).text() if self.table.item(row, 3) else ""),
+                        ])
                 else:
                     f.write(
                         f"# DNS Resolution Failures Report — {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
                     )
                     f.write(
-                        f"# Total unresolved targets isolated from telemetry: {len(self.dns_issues)}\n\n"
+                        f"# Unresolved targets exported: {len(visible_rows)} (of {len(self.dns_issues)} total)\n\n"
                     )
                     f.write(
                         f"{'Target Hostname':<30} | {'Status':<12} | {'Detected At':<20} | {'Error Details'}\n"
                     )
                     f.write("-" * 95 + "\n")
-                    for row in range(self.table.rowCount()):
-                        if not self.table.isRowHidden(row):
-                            h = self.table.item(row, 0).text() if self.table.item(row, 0) else ""
-                            s = self.table.item(row, 1).text() if self.table.item(row, 1) else ""
-                            e = self.table.item(row, 2).text() if self.table.item(row, 2) else ""
-                            t = self.table.item(row, 3).text() if self.table.item(row, 3) else ""
-                            f.write(f"{h:<30} | {s:<12} | {t:<20} | {e}\n")
+                    for row in visible_rows:
+                        h = self.table.item(row, 0).text() if self.table.item(row, 0) else ""
+                        s = self.table.item(row, 1).text() if self.table.item(row, 1) else ""
+                        e = self.table.item(row, 2).text() if self.table.item(row, 2) else ""
+                        t = self.table.item(row, 3).text() if self.table.item(row, 3) else ""
+                        f.write(f"{h:<30} | {s:<12} | {t:<20} | {e}\n")
             self.feedback_label.setText("✓ Report successfully exported")
             self.feedback_label.setStyleSheet("color: #10b981; font-weight: 600; font-size: 11px;")
-            QTimer.singleShot(4000, lambda: self.feedback_label.setText(""))
+            QTimer.singleShot(4000, self, lambda: self.feedback_label.setText(""))
         except Exception as e:
             QMessageBox.critical(self, "Export Error", f"Failed to save DNS issues list:\n{e}")
 
@@ -928,7 +937,17 @@ class LatencyChart(QWidget):
         self.max_points = 60
         self._dark = True
         self.total_candidates = 0
-        self.setMinimumHeight(240)
+        self._host_color_map: dict[str, int] = {}
+        self._next_color_idx = 0
+        self.setMinimumSize(240, 240)
+
+    def _color_for_host(self, host: str, colors: list[str]) -> QColor:
+        idx = self._host_color_map.get(host)
+        if idx is None:
+            idx = self._next_color_idx
+            self._host_color_map[host] = idx
+            self._next_color_idx += 1
+        return QColor(colors[idx % len(colors)])
 
     def set_dark(self, dark: bool):
         self._dark = dark
@@ -936,6 +955,9 @@ class LatencyChart(QWidget):
 
     def set_data(self, host_data, max_points, total_candidates=None):
         self.max_points = max(1, int(max_points))
+        if not host_data:
+            self._host_color_map.clear()
+            self._next_color_idx = 0
         # Cap to top 20 active hosts for high visual legibility and performance
         self.history = {}
         for host, data in host_data.items():
@@ -987,13 +1009,16 @@ class LatencyChart(QWidget):
             max(0, self.height() - top_m - bottom_m),
         )
 
+        if plot.width() < 20 or plot.height() < 20:
+            return
+
         if not self.history:
             painter.setPen(muted)
             painter.setFont(QFont("Segoe UI", 10))
             painter.drawText(plot, Qt.AlignCenter, "Waiting for ICMP telemetry samples...")
             return
 
-        valid = [v for vals in self.history.values() for v in vals if v > 0]
+        valid = [v for vals in self.history.values() for v in vals if v is not None and v >= 0]
         max_latency = max(10.0, (max(valid) if valid else 10.0) * 1.15)
 
         # Draw grid lines
@@ -1019,21 +1044,28 @@ class LatencyChart(QWidget):
         painter.save()
         painter.setClipRect(plot)
 
+        x_slots = max(2, max((len(v) for v in self.history.values()), default=2))
+
         # Draw traces with smooth subtle gradients and anti-aliased lines
-        for idx, (host, values) in enumerate(self.history.items()):
+        for host, values in self.history.items():
             if not values:
                 continue
-            base_color = QColor(colors[idx % len(colors)])
+            base_color = self._color_for_host(host, colors)
             pen = QPen(base_color)
             pen.setWidthF(1.8)
             pen.setCapStyle(Qt.RoundCap)
             pen.setJoinStyle(Qt.RoundJoin)
 
             n = len(values)
+            offset_slot = x_slots - n
             points = []
             for i, value in enumerate(values):
-                x = plot.left() if n == 1 else plot.left() + plot.width() * i / (n - 1)
-                y = plot.bottom() - plot.height() * min(value, max_latency) / max_latency
+                x = plot.left() if x_slots <= 1 else plot.left() + plot.width() * (offset_slot + i) / (x_slots - 1)
+                if value is None:
+                    y = float(plot.bottom())
+                else:
+                    clamped = max(0.0, min(float(value), max_latency))
+                    y = plot.bottom() - plot.height() * clamped / max_latency
                 points.append(QPointF(x, y))
 
             # Subtle area gradient under trace for aesthetic depth
@@ -1054,16 +1086,16 @@ class LatencyChart(QWidget):
             drop_pen = QPen(QColor("#f43f5e" if dark else "#e11d48"))
             drop_pen.setWidthF(1.5)
             for i, val in enumerate(values):
-                if val <= 0:
+                if val is None:
                     x = points[i].x()
                     painter.setPen(drop_pen)
                     painter.drawLine(QPointF(x, plot.bottom() - 6), QPointF(x, plot.bottom()))
 
-            # Trace lines: solid between positive responses; subtle dotted bridge across drops
+            # Trace lines: solid between valid replies (including 0.0ms localhost); dotted bridge across drops
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
             for i in range(1, len(points)):
-                if values[i - 1] > 0 and values[i] > 0:
+                if values[i - 1] is not None and values[i] is not None:
                     painter.setPen(pen)
                     painter.drawLine(points[i - 1], points[i])
                 else:
@@ -1075,7 +1107,7 @@ class LatencyChart(QWidget):
 
             # Endpoint live pulse dot with glowing halo
             if points:
-                last_is_up = values[-1] > 0
+                last_is_up = values[-1] is not None
                 dot_color = base_color if last_is_up else QColor("#f43f5e" if dark else "#e11d48")
                 painter.setBrush(QBrush(dot_color))
                 painter.setPen(Qt.NoPen)
@@ -1103,7 +1135,7 @@ class LatencyChart(QWidget):
         for idx, item in enumerate(shown):
             host = item[0]
             ly = legend_rect.top() + 10 + idx * row_h
-            color = QColor(colors[idx % len(colors)])
+            color = self._color_for_host(host, colors)
             lx = legend_rect.left() + 8
             painter.setBrush(QBrush(color))
             painter.setPen(Qt.NoPen)
@@ -1262,8 +1294,11 @@ class PingMonitorApp(QMainWindow):
     MAX_LOG_ENTRIES = 1000
     CONFIG_FILE = Path(__file__).resolve().with_name("fping_linux_config.json")
 
-    def __init__(self):
+    def __init__(self, config_path: str | Path | None = None):
         super().__init__()
+        self._config_file = Path(config_path) if config_path is not None else self.CONFIG_FILE
+        self._start_maximized = False
+        self.preset_buttons: tuple[QPushButton, ...] = ()
         self.hosts = []
         self.config_warning = None
         self.is_monitoring = False
@@ -1465,6 +1500,7 @@ class PingMonitorApp(QMainWindow):
         preset_lan.setToolTip("Inject local network gateways: 192.168.1.1, 10.0.0.1, 127.0.0.1")
         preset_lan.clicked.connect(lambda: self._inject_preset("192.168.1.1, 192.168.0.1, 10.0.0.1, 127.0.0.1"))
 
+        self.preset_buttons = (preset_dns, preset_cloud, preset_lan)
         presets_row.addWidget(preset_dns)
         presets_row.addWidget(preset_cloud)
         presets_row.addWidget(preset_lan)
@@ -1550,7 +1586,7 @@ class PingMonitorApp(QMainWindow):
         p_grid.addWidget(timeout_lbl, 3, 0)
         p_grid.addWidget(self.timeout_spin, 3, 1)
 
-        self.interval_spin.setMinimum(self.timeout_spin.value())
+        self.interval_spin.setMinimum(0.1)
         self.timeout_spin.valueChanged.connect(self._sync_host_period_minimum)
 
         window_lbl = QLabel("Buffer Win:")
@@ -1702,8 +1738,7 @@ class PingMonitorApp(QMainWindow):
         h = self.table.horizontalHeader()
         h.setFixedHeight(32)
         h.setSectionsClickable(True)
-        h.setSortIndicatorShown(True)
-        h.setSortIndicator(0, Qt.AscendingOrder)
+        h.setSortIndicatorShown(False)
         h.sectionClicked.connect(self.on_table_header_clicked)
         h.setSectionResizeMode(QHeaderView.Interactive)
         h.setStretchLastSection(True)
@@ -1789,13 +1824,9 @@ class PingMonitorApp(QMainWindow):
 
     def _inject_preset(self, text: str):
         """Helper to quickly inject preset target host groups."""
-        if not self.is_monitoring:
-            self.host_entry.setText(text)
-        else:
-            existing = [h.strip() for h in self.host_entry.text().split(",") if h.strip()]
-            new_hosts = [h.strip() for h in text.split(",") if h.strip() and h.strip() not in existing]
-            if new_hosts:
-                self.host_entry.setText(", ".join(existing + new_hosts))
+        if self.is_monitoring or self._stop_pending:
+            return
+        self.host_entry.setText(text)
 
     # ------------------------------------------------------------------ Theme
     def toggle_theme(self):
@@ -2472,22 +2503,48 @@ class PingMonitorApp(QMainWindow):
         try:
             hosts = []
             seen = set()
+            header_tokens = {
+                "host", "hostname", "ip", "ip address", "ip_address",
+                "ipv4", "ipv6", "address", "host/ip", "target", "domain", "fqdn",
+            }
+            header_word_re = re.compile(
+                r"(?:^|[_\s/-])(ip|ipv4|ipv6|host|hostname|target|address|fqdn)(?:$|[_\s/-])"
+            )
+
+            def _is_header_label(label: str) -> bool:
+                clean = label.strip().strip("\"'").lower()
+                if not clean or "." in clean:
+                    return False
+                if clean in header_tokens:
+                    return True
+                return bool(header_word_re.search(clean))
 
             def add_host(value):
-                value = str(value).strip().strip("\"'")
-                if not value:
-                    return
-                if value.lower() in {"host", "hostname", "ip", "ip address", "address", "host/ip"}:
+                value = str(value).split("#", 1)[0].strip().strip("\"'")
+                if not value or _is_header_label(value):
                     return
 
                 for segment in re.split(r"[,;\t]+", value):
                     segment = segment.strip().strip("\"'")
+                    if not segment:
+                        continue
                     paren = re.search(r"\(([^()]+)\)", segment)
                     if paren:
-                        segment = paren.group(1).strip()
+                        outside = re.sub(r"\([^()]*\)", "", segment).strip().strip("\"'")
+                        inside = paren.group(1).strip().strip("\"'")
+                        outside_is_target = bool(outside and " " not in outside and ("." in outside or ":" in outside or "/" in outside))
+                        inside_is_target = bool(inside and " " not in inside and ("." in inside or ":" in inside or "/" in inside))
+                        if inside_is_target and not outside_is_target:
+                            segment = inside
+                        elif outside_is_target:
+                            segment = outside
+                        elif inside and " " not in inside:
+                            segment = inside
+                        else:
+                            segment = outside or inside
                     for candidate in re.split(r"\s+", segment):
                         candidate = candidate.strip().strip("\"'")
-                        if not candidate or candidate.lower() in {"host", "hostname", "ip", "address"}:
+                        if not candidate or _is_header_label(candidate):
                             continue
                         normalized = candidate.casefold()
                         if normalized not in seen:
@@ -2496,22 +2553,16 @@ class PingMonitorApp(QMainWindow):
 
             if file_path.lower().endswith(".csv"):
                 with open(file_path, "r", encoding="utf-8-sig", newline="") as f:
-                    rows = list(csv.reader(f))
+                    rows = [r for r in csv.reader(f) if any(c.strip() for c in r) and not r[0].lstrip().startswith("#")]
                 if rows:
-                    headers = [c.strip().lower() for c in rows[0]]
-                    ip_cols = [
-                        i
-                        for i, h in enumerate(headers)
-                        if h in {"ip", "ip address", "ip_address", "address", "host", "hostname", "host/ip"}
-                        or "ip" in h
-                    ]
-                    data_rows = rows[1:] if any(headers) else rows
+                    headers = [c.strip().strip("\"'").lower() for c in rows[0]]
+                    ip_cols = [i for i, h in enumerate(headers) if _is_header_label(h)]
                     if ip_cols:
                         preferred = next(
-                            (i for i, h in enumerate(headers) if h in {"ip", "ip address", "ip_address"}),
+                            (i for i, h in enumerate(headers) if h in {"ip", "ip address", "ip_address", "host", "hostname", "target", "host/ip"}),
                             ip_cols[0],
                         )
-                        for row in data_rows:
+                        for row in rows[1:]:
                             if preferred < len(row):
                                 add_host(row[preferred])
                             elif row:
@@ -2523,7 +2574,7 @@ class PingMonitorApp(QMainWindow):
             else:
                 with open(file_path, "r", encoding="utf-8-sig") as f:
                     for line in f:
-                        line = line.strip()
+                        line = line.split("#", 1)[0].strip()
                         if line:
                             add_host(line)
 
@@ -2535,8 +2586,9 @@ class PingMonitorApp(QMainWindow):
             merged = []
             seen_merged = set()
             for host in current + hosts:
-                if host not in seen_merged:
-                    seen_merged.add(host)
+                key = host.casefold()
+                if key not in seen_merged:
+                    seen_merged.add(key)
                     merged.append(host)
             self.host_entry.setText(", ".join(merged))
             self._msg("Hosts Imported", f"Successfully imported {len(hosts)} host(s).")
@@ -2562,7 +2614,7 @@ class PingMonitorApp(QMainWindow):
             config["vertical_splitter_sizes"] = self.vertical_splitter.sizes()
         if self.lower_splitter is not None:
             config["lower_splitter_sizes"] = self.lower_splitter.sizes()
-        config_path = Path(self.CONFIG_FILE)
+        config_path = Path(self._config_file)
         temporary_path = None
         try:
             config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2588,7 +2640,7 @@ class PingMonitorApp(QMainWindow):
                 temporary_path.unlink(missing_ok=True)
 
     def load_config(self):
-        config_path = Path(self.CONFIG_FILE)
+        config_path = Path(self._config_file)
         if not config_path.exists():
             return
         try:
@@ -2625,16 +2677,17 @@ class PingMonitorApp(QMainWindow):
                     )
                 pending_values[key] = value
 
-            effective_timeout = pending_values.get("timeout", self.timeout_spin.value())
-            effective_interval = pending_values.get("interval", self.interval_spin.value())
-            if effective_interval < effective_timeout:
-                pending_values["interval"] = effective_timeout
-
             dark_theme = self._is_dark
             if "dark_theme" in config:
                 if not isinstance(config["dark_theme"], bool):
                     raise ValueError("The 'dark_theme' setting must be true or false.")
                 dark_theme = config["dark_theme"]
+
+            is_maximized = False
+            if "is_maximized" in config:
+                if not isinstance(config["is_maximized"], bool):
+                    raise ValueError("The 'is_maximized' setting must be true or false.")
+                is_maximized = config["is_maximized"]
 
             # Apply only after every field passes validation, so malformed files
             # leave the complete set of defaults intact.
@@ -2649,38 +2702,35 @@ class PingMonitorApp(QMainWindow):
                     "history_points": self.history_spin,
                 }[key].setValue(value)
             self._is_dark = dark_theme
+            self.packet_size_bytes = self.packet_spin.value()
+            self.ping_interval_seconds = self.interval_spin.value()
+            self.send_gap_ms = self.send_gap_spin.value()
+            self.graph_history_points = self.history_spin.value()
+            self.timeout_seconds = self.timeout_spin.value()
+            self._start_maximized = is_maximized
 
-            if "window_width" in config and "window_height" in config and not config.get("is_maximized", False):
+            if "window_width" in config and "window_height" in config and not is_maximized:
                 try:
-                    w = int(config["window_width"])
-                    h = int(config["window_height"])
+                    w = min(16384, int(config["window_width"]))
+                    h = min(16384, int(config["window_height"]))
                     if w >= 760 and h >= 520:
                         self.resize(w, h)
-                except (ValueError, TypeError):
+                except (ValueError, TypeError, OverflowError):
                     pass
-            if config.get("is_maximized", False):
+            if is_maximized and self.isVisible():
                 self.showMaximized()
-            if "main_splitter_sizes" in config and self.main_splitter is not None:
-                try:
-                    sizes = [int(s) for s in config["main_splitter_sizes"]]
-                    if len(sizes) == 2 and all(s > 0 for s in sizes):
-                        self.main_splitter.setSizes(sizes)
-                except (ValueError, TypeError):
-                    pass
-            if "vertical_splitter_sizes" in config and self.vertical_splitter is not None:
-                try:
-                    sizes = [int(s) for s in config["vertical_splitter_sizes"]]
-                    if len(sizes) == 2 and all(s > 0 for s in sizes):
-                        self.vertical_splitter.setSizes(sizes)
-                except (ValueError, TypeError):
-                    pass
-            if "lower_splitter_sizes" in config and self.lower_splitter is not None:
-                try:
-                    sizes = [int(s) for s in config["lower_splitter_sizes"]]
-                    if len(sizes) == 2 and all(s > 0 for s in sizes):
-                        self.lower_splitter.setSizes(sizes)
-                except (ValueError, TypeError):
-                    pass
+            for splitter_key, splitter in (
+                ("main_splitter_sizes", self.main_splitter),
+                ("vertical_splitter_sizes", self.vertical_splitter),
+                ("lower_splitter_sizes", self.lower_splitter),
+            ):
+                if splitter_key in config and splitter is not None:
+                    try:
+                        sizes = [min(16384, int(s)) for s in config[splitter_key]]
+                        if len(sizes) == 2 and all(s > 0 for s in sizes):
+                            splitter.setSizes(sizes)
+                    except (ValueError, TypeError, OverflowError):
+                        pass
 
             self.apply_style()
             self.chart.set_dark(self._is_dark)
@@ -2689,8 +2739,10 @@ class PingMonitorApp(QMainWindow):
             self.config_warning = str(error)
 
     def _sync_host_period_minimum(self, _value=None):
-        """Keep fping's per-host repeat period no shorter than its timeout."""
-        self.interval_spin.setMinimum(self.timeout_spin.value())
+        """Allow independent interval tuning; fping period floor is handled in calculate_fping_timing."""
+        if sys.platform.startswith("linux") and fping_available():
+            if self.interval_spin.value() < self.timeout_spin.value():
+                self.interval_spin.setValue(self.timeout_spin.value())
 
     # ------------------------------------------------------------------ Monitoring
     def toggle_monitoring(self):
@@ -2759,8 +2811,9 @@ class PingMonitorApp(QMainWindow):
             values = [host, "◌ Queued", "0", "-", "0%", "0"]
             sort_vals = {2: 0, 3: float("inf"), 4: 0.0, 5: 0}
             dark = self._is_dark
-            text_color = QColor("#f4f4f5" if dark else "#09090b")
-            bg_color = QColor("#121215" if dark else "#ffffff")
+            text_color = QColor("#ededed" if dark else "#0f172a")
+            bg_color = QColor("#171a24" if dark else "#ffffff")
+            queued_color = QColor("#8c94a0" if dark else "#64748b")
             mono_font = QFont("JetBrains Mono", 10)
             mono_font.setFamilies(["JetBrains Mono", "Geist Mono", "Consolas", "Courier New"])
             mono_font.setStyleHint(QFont.Monospace)
@@ -2769,7 +2822,7 @@ class PingMonitorApp(QMainWindow):
                 item.setTextAlignment(Qt.AlignCenter)
                 if col in (2, 3, 4, 5):
                     item.setFont(mono_font)
-                item.setForeground(text_color)
+                item.setForeground(queued_color if col == 1 else text_color)
                 item.setBackground(bg_color)
                 self.table.setItem(row, col, item)
                 if col == 0:
@@ -2777,7 +2830,10 @@ class PingMonitorApp(QMainWindow):
 
         self.is_monitoring = True
         self._stop_pending = False
-        self.host_count_label.setText(f"0 up / {len(self.host_data)} total")
+        if self.search_box.text().strip():
+            self.filter_table(self.search_box.text())
+        else:
+            self.host_count_label.setText(f"0 up / {len(self.host_data)} total")
         self.set_controls_enabled(False)
         self.start_btn.setText("■ Stop fping")
         self.apply_style()
@@ -2793,6 +2849,7 @@ class PingMonitorApp(QMainWindow):
             timeout=self.timeout_seconds,
             interval=self.ping_interval_seconds,
             send_gap_ms=self.send_gap_ms,
+            emit_individual=False,
         )
         if hasattr(task.signals, "batch_completed"):
             task.signals.batch_completed.connect(self._handle_probe_batch)
@@ -2926,6 +2983,8 @@ class PingMonitorApp(QMainWindow):
         self.timeout_spin.setEnabled(enabled)
         self.send_gap_spin.setEnabled(enabled)
         self.history_spin.setEnabled(enabled)
+        for btn in self.preset_buttons:
+            btn.setEnabled(enabled)
 
     def on_table_header_clicked(self, col: int):
         header = self.table.horizontalHeader()
@@ -2969,8 +3028,8 @@ class PingMonitorApp(QMainWindow):
             item = self.table.item(row, col)
             if item is None:
                 if text_color is None:
-                    text_color = QColor("#f4f4f5" if dark else "#09090b")
-                    bg_color = QColor("#121215" if dark else "#ffffff")
+                    text_color = QColor("#ededed" if dark else "#0f172a")
+                    bg_color = QColor("#171a24" if dark else "#ffffff")
                     mono_font = QFont("JetBrains Mono", 10)
                     mono_font.setFamilies(["JetBrains Mono", "Geist Mono", "Consolas", "Courier New"])
                     mono_font.setStyleHint(QFont.Monospace)
@@ -2987,23 +3046,30 @@ class PingMonitorApp(QMainWindow):
                 if hasattr(item, "set_value"):
                     item.set_value(val_str, sort_value=sv)
                 else:
-                    if item.text() != val_str:
-                        item.setText(val_str)
                     if sv is not None:
                         item.setData(Qt.UserRole, sv)
+                    if item.text() != val_str:
+                        item.setText(val_str)
 
         status = str(values[1])
         status_item = self.table.item(row, 1)
         if status_item is not None:
             if "Connected" in status:
-                status_item.setForeground(QColor("#10b981" if dark else "#059669"))
+                status_item.setForeground(QColor("#3ecf8e" if dark else "#059669"))
             elif "No ICMP Reply" in status:
-                status_item.setForeground(QColor("#f59e0b" if dark else "#d97706"))
+                status_item.setForeground(QColor("#fbbf24" if dark else "#d97706"))
             elif any(k in status for k in ("Queued", "Idle")):
-                status_item.setForeground(QColor("#94a3b8" if dark else "#64748b"))
+                status_item.setForeground(QColor("#8c94a0" if dark else "#64748b"))
             else:
                 status_item.setForeground(QColor("#f43f5e" if dark else "#e11d48"))
             status_item.setToolTip(self.host_data.get(host, {}).get("last_error") or "")
+
+        active_query = self.search_box.text().strip().lower()
+        if active_query:
+            host_lower = str(values[0]).lower()
+            status_lower = status.lower()
+            matches = (active_query in host_lower) or (active_query in status_lower)
+            self.table.setRowHidden(row, not matches)
 
     def filter_table(self, text):
         query = text.strip().lower()
@@ -3175,7 +3241,9 @@ class PingMonitorApp(QMainWindow):
 
         up_count = sum(data.get("last_status") == "Connected" for data in self.host_data.values())
         monitored_count = len(self.host_data) - dns_issue_count
-        if dns_issue_count > 0:
+        if self.search_box.text().strip():
+            self.filter_table(self.search_box.text())
+        elif dns_issue_count > 0:
             self.host_count_label.setText(f"{up_count} up / {monitored_count} monitored")
         else:
             self.host_count_label.setText(f"{up_count} up / {len(self.host_data)} total")
@@ -3184,21 +3252,18 @@ class PingMonitorApp(QMainWindow):
         # Cap to top 20 active hosts for high visual legibility, clarity, and performance.
         MAX_CHART_HOSTS = 20
         ordered_hosts = self.hosts if self.hosts else list(self.host_data.keys())
-        first_20_hosts = []
+        chart_targets = {}
         candidate_count = 0
         for host in ordered_hosts:
             data = self.host_data.get(host)
             if not data or data.get("last_status") == "DNS Error":
                 continue
             candidate_count += 1
-            if len(first_20_hosts) < MAX_CHART_HOSTS:
-                first_20_hosts.append(host)
-
-        chart_targets = {
-            h: self.host_data[h]
-            for h in first_20_hosts
-            if self.host_data[h].get("last_status") in ("Connected", "No ICMP Reply")
-        }
+            if (
+                len(chart_targets) < MAX_CHART_HOSTS
+                and data.get("last_status") in ("Connected", "No ICMP Reply", "Unreachable")
+            ):
+                chart_targets[host] = data
         self.chart.set_data(chart_targets, self.graph_history_points, total_candidates=candidate_count)
         self.update_dns_pill(dns_issue_count)
 
@@ -3260,55 +3325,57 @@ class PingMonitorApp(QMainWindow):
                     f"color: {'#10b981' if dark else '#059669'}; font-weight: 600; background: transparent;"
                 )
 
-            # In-place down table row synchronization to preserve user selection & scroll
-            current_down_hosts = {h for h, _ in down_hosts}
-            for host in list(self._down_host_items.keys()):
-                if host not in current_down_hosts:
-                    item = self._down_host_items.pop(host, None)
-                    if item:
-                        r = item.row()
-                        if r >= 0:
-                            self.down_table.removeRow(r)
+            # In-place down table row synchronization with sorting suspended to prevent mid-loop row shifts
+            was_sorting = self.down_table.isSortingEnabled()
+            self.down_table.setSortingEnabled(False)
+            try:
+                current_down_hosts = {h for h, _ in down_hosts}
+                for host in list(self._down_host_items.keys()):
+                    if host not in current_down_hosts:
+                        item = self._down_host_items.pop(host, None)
+                        if item:
+                            r = item.row()
+                            if r >= 0:
+                                self.down_table.removeRow(r)
 
-            if down_hosts:
-                text_color = QColor("#f4f4f5" if dark else "#09090b")
-                bg_color = QColor("#121215" if dark else "#ffffff")
-                mono_font = QFont("JetBrains Mono", 10)
-                mono_font.setFamilies(["JetBrains Mono", "Geist Mono", "Consolas", "Courier New"])
-                mono_font.setStyleHint(QFont.Monospace)
-                for host, data in down_hosts:
-                    sent = data["sent"]
-                    received = data["received"]
-                    loss = round(((sent - received) / sent) * 100, 1) if sent else None
-                    values = [
-                        host,
-                        data.get("last_status", "Down"),
-                        data.get("consecutive_fails", 0),
-                        f"{loss}%" if loss is not None else "n/a",
-                        data.get("last_down_time", "-"),
-                    ]
-                    sort_values = {
-                        2: float(data.get("consecutive_fails", 0)),
-                        3: float(loss if loss is not None else -1),
-                    }
-                    col0 = self._down_host_items.get(host)
-                    if col0 is None:
-                        row = self.down_table.rowCount()
-                        self.down_table.insertRow(row)
-                        for col, value in enumerate(values):
-                            sv = sort_values.get(col)
-                            item = SortableTableWidgetItem(str(value), numeric=col in (2, 3), sort_value=sv)
-                            item.setTextAlignment(Qt.AlignCenter)
-                            item.setForeground(text_color)
-                            item.setBackground(bg_color)
-                            if col in (2, 3):
-                                item.setFont(mono_font)
-                            self.down_table.setItem(row, col, item)
-                            if col == 0:
-                                self._down_host_items[host] = item
-                    else:
-                        row = col0.row()
-                        if row >= 0:
+                if down_hosts:
+                    text_color = QColor("#ededed" if dark else "#0f172a")
+                    bg_color = QColor("#171a24" if dark else "#ffffff")
+                    mono_font = QFont("JetBrains Mono", 10)
+                    mono_font.setFamilies(["JetBrains Mono", "Geist Mono", "Consolas", "Courier New"])
+                    mono_font.setStyleHint(QFont.Monospace)
+                    for host, data in down_hosts:
+                        sent = data["sent"]
+                        received = data["received"]
+                        loss = round(((sent - received) / sent) * 100, 1) if sent else None
+                        values = [
+                            host,
+                            data.get("last_status", "Down"),
+                            data.get("consecutive_fails", 0),
+                            f"{loss}%" if loss is not None else "n/a",
+                            data.get("last_down_time", "-"),
+                        ]
+                        sort_values = {
+                            2: float(data.get("consecutive_fails", 0)),
+                            3: float(loss if loss is not None else -1),
+                        }
+                        col0 = self._down_host_items.get(host)
+                        if col0 is None or col0.row() < 0:
+                            row = self.down_table.rowCount()
+                            self.down_table.insertRow(row)
+                            for col, value in enumerate(values):
+                                sv = sort_values.get(col)
+                                item = SortableTableWidgetItem(str(value), numeric=col in (2, 3), sort_value=sv)
+                                item.setTextAlignment(Qt.AlignCenter)
+                                item.setForeground(text_color)
+                                item.setBackground(bg_color)
+                                if col in (2, 3):
+                                    item.setFont(mono_font)
+                                self.down_table.setItem(row, col, item)
+                                if col == 0:
+                                    self._down_host_items[host] = item
+                        else:
+                            row = col0.row()
                             for col, value in enumerate(values):
                                 sv = sort_values.get(col)
                                 item = self.down_table.item(row, col)
@@ -3316,15 +3383,17 @@ class PingMonitorApp(QMainWindow):
                                     item.set_value(str(value), sort_value=sv)
                                 elif item:
                                     item.setText(str(value))
-                    status_col_item = self.down_table.item(row, 1)
-                    if status_col_item:
-                        status_str = str(data.get("last_status", "Down"))
-                        if "Connected" in status_str:
-                            status_col_item.setForeground(QColor("#10b981" if dark else "#059669"))
-                        elif "No ICMP Reply" in status_str:
-                            status_col_item.setForeground(QColor("#f59e0b" if dark else "#d97706"))
-                        else:
-                            status_col_item.setForeground(QColor("#f43f5e" if dark else "#e11d48"))
+                        status_col_item = self.down_table.item(row, 1)
+                        if status_col_item:
+                            status_str = str(data.get("last_status", "Down"))
+                            if "Connected" in status_str:
+                                status_col_item.setForeground(QColor("#3ecf8e" if dark else "#059669"))
+                            elif "No ICMP Reply" in status_str:
+                                status_col_item.setForeground(QColor("#fbbf24" if dark else "#d97706"))
+                            else:
+                                status_col_item.setForeground(QColor("#f43f5e" if dark else "#e11d48"))
+            finally:
+                self.down_table.setSortingEnabled(was_sorting)
         self.update_footer_stats()
 
     def update_footer_stats(self):
@@ -3374,13 +3443,18 @@ class PingMonitorApp(QMainWindow):
             d.get("last_status") in {"DNS Error", "Permission Denied", "Probe Error"}
             for d in self.host_data.values()
         )
+        use_fping = sys.platform.startswith("linux") and fping_available()
+        if use_fping:
+            engine_desc = f"-p {self.effective_period_ms / 1000:g}s / -i {self.effective_send_gap_ms}ms"
+            engine_lbl = "fping"
+        else:
+            engine_desc = f"period {self.ping_interval_seconds:g}s / timeout {self.timeout_seconds:g}s"
+            engine_lbl = "Async ICMP"
         state = (
-            f"fping Active (-p {self.effective_period_ms / 1000:g}s / "
-            f"-i {self.effective_send_gap_ms}ms)"
+            f"{engine_lbl} Active ({engine_desc})"
             if self.is_monitoring and total_sent
             else (
-                f"Starting fping (-p {self.effective_period_ms / 1000:g}s / "
-                f"-i {self.effective_send_gap_ms}ms)"
+                f"Starting {engine_lbl} ({engine_desc})"
                 if self.is_monitoring
                 else "Stopped"
             )
@@ -3395,6 +3469,19 @@ class PingMonitorApp(QMainWindow):
         )
 
     # ------------------------------------------------------------------ Export
+    def _snapshot_host_data(self) -> dict:
+        snapshot = {}
+        for host, data in self.host_data.items():
+            copied = dict(data)
+            if "latencies" in copied:
+                copied["latencies"] = list(copied["latencies"])
+            if "timeline_stats" in copied:
+                copied["timeline_stats"] = list(copied["timeline_stats"])
+            if "log_rows" in copied:
+                copied["log_rows"] = list(copied["log_rows"])
+            snapshot[host] = copied
+        return snapshot
+
     def _summary_info(self, data_snapshot):
         return build_summary_info(data_snapshot, is_monitoring=self.is_monitoring)
 
@@ -3413,7 +3500,7 @@ class PingMonitorApp(QMainWindow):
         if not file_path:
             return
 
-        data_snapshot = {host: dict(data) for host, data in self.host_data.items()}
+        data_snapshot = self._snapshot_host_data()
         try:
             write_summary_txt(data_snapshot, file_path, is_monitoring=self.is_monitoring)
             self._msg("Success", f"Report successfully exported to:\n{file_path}")
@@ -3446,7 +3533,7 @@ class PingMonitorApp(QMainWindow):
         if not file_path:
             return
 
-        data_snapshot = {host: dict(data) for host, data in self.host_data.items()}
+        data_snapshot = self._snapshot_host_data()
         try:
             write_xlsx_report(data_snapshot, file_path, is_monitoring=self.is_monitoring)
             self._msg("Success", f"Excel workbook successfully exported to:\n{file_path}")
@@ -3468,7 +3555,7 @@ class PingMonitorApp(QMainWindow):
         if not file_path:
             return
 
-        data_snapshot = {host: dict(data) for host, data in self.host_data.items()}
+        data_snapshot = self._snapshot_host_data()
         try:
             write_csv_report(data_snapshot, file_path)
             self._msg("Success", f"CSV successfully exported to:\n{file_path}")
@@ -3477,9 +3564,24 @@ class PingMonitorApp(QMainWindow):
 
     def closeEvent(self, event):
         self.is_monitoring = False
+        self._stop_pending = False
         self._run_id += 1
         self.timer.stop()
         if self.probe_task is not None:
+            import warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                for sig_name, slot in (
+                    ("batch_completed", self._handle_probe_batch),
+                    ("completed", self._handle_probe_result),
+                    ("finished", self._handle_probe_task_finished),
+                ):
+                    sig = getattr(self.probe_task.signals, sig_name, None)
+                    if sig is not None:
+                        try:
+                            sig.disconnect(slot)
+                        except (RuntimeError, TypeError):
+                            pass
             self.probe_task.request_stop()
             self.probe_task = None
         self.probe_pool.clear()
@@ -3513,7 +3615,10 @@ def main():
         )
 
     window = PingMonitorApp()
-    window.show()
+    if window._start_maximized:
+        window.showMaximized()
+    else:
+        window.show()
     if warn_text:
         QTimer.singleShot(
             0,

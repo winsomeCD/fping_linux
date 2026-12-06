@@ -69,19 +69,23 @@ class TestVerification(unittest.TestCase):
         self.assertEqual(win.card_fleet.lbl_val.text(), "2 Targets")
         self.assertEqual(win.card_reachability.lbl_val.text(), "50.0%")
 
-        # Grab dark mode screenshot
-        pix_dark = win.grab()
-        pix_dark.save("ui_redesign_dark.png")
+        # Grab dark and light mode screenshots into a temporary directory (no CWD pollution)
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pix_dark = win.grab()
+            dark_png = Path(tmpdir) / "ui_redesign_dark.png"
+            self.assertTrue(pix_dark.save(str(dark_png)))
 
-        # Toggle theme and verify
-        initial_dark = win._is_dark
-        win.toggle_theme()
-        self.app.processEvents()
-        self.assertEqual(win._is_dark, not initial_dark)
+            # Toggle theme and verify
+            initial_dark = win._is_dark
+            win.toggle_theme()
+            self.app.processEvents()
+            self.assertEqual(win._is_dark, not initial_dark)
 
-        # Grab toggled screenshot
-        pix_light = win.grab()
-        pix_light.save("ui_redesign_toggled.png")
+            # Grab toggled screenshot
+            pix_light = win.grab()
+            light_png = Path(tmpdir) / "ui_redesign_toggled.png"
+            self.assertTrue(pix_light.save(str(light_png)))
 
         # Stop monitoring and reset
         win._confirm = lambda *args: False
