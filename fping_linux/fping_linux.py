@@ -367,6 +367,12 @@ class HostDetailDialog(QDialog):
             self.log_text.setText(new_text)
             self.log_text.verticalScrollBar().setValue(self.log_text.verticalScrollBar().maximum())
 
+    def done(self, result):
+        if hasattr(self, "_refresh_timer"):
+            self._refresh_timer.stop()
+        self.deleteLater()
+        super().done(result)
+
     def closeEvent(self, event):
         if hasattr(self, "_refresh_timer"):
             self._refresh_timer.stop()
@@ -725,39 +731,58 @@ class DNSIssuesDialog(QDialog):
             visible_rows = [
                 row for row in range(self.table.rowCount()) if not self.table.isRowHidden(row)
             ]
-            with open(path, "w", newline="", encoding="utf-8-sig" if is_csv else "utf-8") as f:
-                if is_csv:
-                    writer = csv.writer(f)
-                    writer.writerow([
-                        "Target Hostname",
-                        "Status",
-                        "Error Details",
-                        "Detected Timestamp",
-                    ])
-                    for row in visible_rows:
+            out_path = Path(path)
+            tmp_path = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    "w",
+                    newline="" if is_csv else None,
+                    encoding="utf-8-sig" if is_csv else "utf-8",
+                    dir=out_path.parent,
+                    prefix=f".{out_path.name}.",
+                    suffix=".tmp",
+                    delete=False,
+                ) as f:
+                    tmp_path = Path(f.name)
+                    if is_csv:
+                        writer = csv.writer(f)
                         writer.writerow([
-                            _sanitize_csv_cell(self.table.item(row, 0).text() if self.table.item(row, 0) else ""),
-                            _sanitize_csv_cell(self.table.item(row, 1).text() if self.table.item(row, 1) else ""),
-                            _sanitize_csv_cell(self.table.item(row, 2).text() if self.table.item(row, 2) else ""),
-                            _sanitize_csv_cell(self.table.item(row, 3).text() if self.table.item(row, 3) else ""),
+                            "Target Hostname",
+                            "Status",
+                            "Error Details",
+                            "Detected Timestamp",
                         ])
-                else:
-                    f.write(
-                        f"# DNS Resolution Failures Report — {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
-                    )
-                    f.write(
-                        f"# Unresolved targets exported: {len(visible_rows)} (of {len(self.dns_issues)} total)\n\n"
-                    )
-                    f.write(
-                        f"{'Target Hostname':<30} | {'Status':<12} | {'Detected At':<20} | {'Error Details'}\n"
-                    )
-                    f.write("-" * 95 + "\n")
-                    for row in visible_rows:
-                        h = self.table.item(row, 0).text() if self.table.item(row, 0) else ""
-                        s = self.table.item(row, 1).text() if self.table.item(row, 1) else ""
-                        e = self.table.item(row, 2).text() if self.table.item(row, 2) else ""
-                        t = self.table.item(row, 3).text() if self.table.item(row, 3) else ""
-                        f.write(f"{h:<30} | {s:<12} | {t:<20} | {e}\n")
+                        for row in visible_rows:
+                            writer.writerow([
+                                _sanitize_csv_cell(self.table.item(row, 0).text() if self.table.item(row, 0) else ""),
+                                _sanitize_csv_cell(self.table.item(row, 1).text() if self.table.item(row, 1) else ""),
+                                _sanitize_csv_cell(self.table.item(row, 2).text() if self.table.item(row, 2) else ""),
+                                _sanitize_csv_cell(self.table.item(row, 3).text() if self.table.item(row, 3) else ""),
+                            ])
+                    else:
+                        f.write(
+                            f"# DNS Resolution Failures Report — {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+                        )
+                        f.write(
+                            f"# Unresolved targets exported: {len(visible_rows)} (of {len(self.dns_issues)} total)\n\n"
+                        )
+                        f.write(
+                            f"{'Target Hostname':<30} | {'Status':<12} | {'Detected At':<20} | {'Error Details'}\n"
+                        )
+                        f.write("-" * 95 + "\n")
+                        for row in visible_rows:
+                            h = self.table.item(row, 0).text() if self.table.item(row, 0) else ""
+                            s = self.table.item(row, 1).text() if self.table.item(row, 1) else ""
+                            e = self.table.item(row, 2).text() if self.table.item(row, 2) else ""
+                            t = self.table.item(row, 3).text() if self.table.item(row, 3) else ""
+                            f.write(f"{h:<30} | {s:<12} | {t:<20} | {e}\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_path, out_path)
+                tmp_path = None
+            finally:
+                if tmp_path is not None:
+                    tmp_path.unlink(missing_ok=True)
             self.feedback_label.setText("✓ Report successfully exported")
             self.feedback_label.setStyleSheet("color: #10b981; font-weight: 600; font-size: 11px;")
             QTimer.singleShot(4000, self, lambda: self.feedback_label.setText(""))

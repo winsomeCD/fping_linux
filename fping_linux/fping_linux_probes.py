@@ -128,12 +128,13 @@ def normalize_targets(raw_targets: str) -> tuple[list[str], int]:
                 seen.add(normalized)
                 unique_targets.append(ip_str)
         else:
-            normalized = target.casefold()
+            canonical = str(ipaddress.ip_address(target)) if DNSResolver.is_ip(target) else target
+            normalized = canonical.casefold()
             if normalized in seen:
                 duplicate_count += 1
                 continue
             seen.add(normalized)
-            unique_targets.append(target)
+            unique_targets.append(canonical)
 
     return unique_targets, duplicate_count
 
@@ -655,7 +656,7 @@ class AsyncICMPSession:
                     except (BlockingIOError, InterruptedError):
                         break
                     except OSError:
-                        continue
+                        break
             except (asyncio.CancelledError, OSError):
                 if not self._is_active or self._stop_event.is_set():
                     break
@@ -715,7 +716,7 @@ class AsyncICMPSession:
                     except (BlockingIOError, InterruptedError):
                         break
                     except OSError:
-                        continue
+                        break
             except (asyncio.CancelledError, OSError):
                 if not self._is_active or self._stop_event.is_set():
                     break
@@ -1095,8 +1096,6 @@ class ProbeEngine:
                     res = await self._icmp_session.ping_result(dest_ip, self.timeout)
                 except NameLookupError as err:
                     res = ProbeResult("DNS Error", error=str(err), packet_sent=False)
-                    await self._emit_result(target, res)
-                    return
                 except Exception as err:
                     res = ProbeResult("Probe Error", error=str(err), packet_sent=False)
 
@@ -1218,7 +1217,7 @@ class ProbeEngine:
         async def consume_results():
             nonlocal results_seen
             aliases = {
-                address.casefold(): address
+                AsyncICMPSession._norm_ip(address): address
                 for address in targets_by_address
             }
             while line := await process.stdout.readline():

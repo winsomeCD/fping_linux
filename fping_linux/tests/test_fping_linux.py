@@ -975,6 +975,52 @@ class TestCoreDecoupling(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
+    def test_normalize_targets_canonicalizes_ipv6_literals(self):
+        from fping_linux_probes import normalize_targets
+
+        targets, dupes = normalize_targets("2001:0db8::1, 2001:db8::1")
+        self.assertEqual(targets, ["2001:db8::1"])
+        self.assertEqual(dupes, 1)
+
+    def test_async_icmp_session_processes_v4_and_v6_packets(self):
+        import asyncio
+        import struct
+        from fping_linux_probes import AsyncICMPSession
+
+        async def _run():
+            loop = asyncio.get_running_loop()
+            sess = AsyncICMPSession(payload_size=16)
+            sess._v4_is_dgram = False
+            sess._v6_is_dgram = False
+            sess._id = 0x1234
+
+            fut4 = loop.create_future()
+            sess._pending_v4[("192.0.2.10", 7)] = (fut4, 1.0, 0xCAFEBABE)
+            icmp4 = struct.pack("!BBHHHII", 0, 0, 0, 0x1234, 7, 0x46504E47, 0xCAFEBABE)
+            ip4 = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(icmp4), 0, 0, 64, 1, 0, b"\xc0\x00\x02\x0a", b"\x7f\x00\x00\x01")
+            sess._process_v4_packet(ip4 + icmp4, 1.012, "192.0.2.10")
+            self.assertTrue(fut4.done())
+            self.assertAlmostEqual(fut4.result(), 12.0, places=1)
+
+            fut6 = loop.create_future()
+            sess._pending_v6[("2001:db8::1", 9)] = (fut6, 2.0, 0xDEADBEEF)
+            icmp6 = struct.pack("!BBHHHII", 129, 0, 0, 0x1234, 9, 0x46504E47, 0xDEADBEEF)
+            sess._process_v6_packet(icmp6, 2.008, "2001:0db8::1")
+            self.assertTrue(fut6.done())
+            self.assertAlmostEqual(fut6.result(), 8.0, places=1)
+
+        asyncio.run(_run())
+
+    def test_host_detail_dialog_done_stops_refresh_timer(self):
+        from fping_linux import HostDetailDialog
+        from fping_linux_core import create_host_record
+
+        app = QApplication.instance() or QApplication([])
+        dlg = HostDetailDialog("8.8.8.8", create_host_record("8.8.8.8"), dark=True)
+        self.assertTrue(dlg._refresh_timer.isActive())
+        dlg.accept()
+        self.assertFalse(dlg._refresh_timer.isActive())
+
 
 if __name__ == "__main__":
     unittest.main()
