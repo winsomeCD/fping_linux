@@ -1022,6 +1022,170 @@ class TestCoreDecoupling(unittest.TestCase):
         self.assertFalse(dlg._refresh_timer.isActive())
 
 
+class TestNocConsoleUpgrades(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _make_win(self):
+        from fping_linux import PingMonitorApp
+
+        win = PingMonitorApp()
+        win._msg = lambda *args, **kwargs: None
+        win._confirm = lambda *args: True
+        win.show()
+        self.app.processEvents()
+        return win
+
+    def test_extended_table_columns_sparkline_and_six_cards(self):
+        from PySide6.QtCore import Qt
+        from fping_linux_core import create_host_record
+
+        win = self._make_win()
+        try:
+            self.assertEqual(win.table.columnCount(), 13)
+            self.assertEqual(win.down_table.columnCount(), 6)
+
+            win._run_id = 501
+            win.is_monitoring = True
+            win.hosts = ["1.1.1.1", "8.8.8.8"]
+            for h in win.hosts:
+                win.host_data[h] = create_host_record(h)
+
+            win._handle_probe_batch(
+                501,
+                [
+                    ("1.1.1.1", ProbeResult("Connected", 12.0, packet_sent=True)),
+                    ("1.1.1.1", ProbeResult("Connected", 18.0, packet_sent=True)),
+                    ("8.8.8.8", ProbeResult("Connected", 160.0, packet_sent=True)),
+                    ("8.8.8.8", ProbeResult("No ICMP Reply", packet_sent=True)),
+                ],
+            )
+            win.refresh_dashboard()
+
+            self.assertEqual(win.table.rowCount(), 2)
+            row_by_host = {win.table.item(r, 0).text(): r for r in range(win.table.rowCount())}
+            r1 = row_by_host["1.1.1.1"]
+            for col in (6, 7, 8, 9, 10, 11, 12):
+                self.assertIsNotNone(win.table.item(r1, col), f"Column {col} missing item")
+            self.assertEqual(win.table.item(r1, 6).text(), "12.0 ms")
+            self.assertEqual(win.table.item(r1, 8).text(), "18.0 ms")
+            trend_item = win.table.item(r1, 11)
+            self.assertEqual(trend_item.data(Qt.UserRole + 1), [12.0, 18.0])
+            self.assertEqual(trend_item.data(Qt.UserRole + 2), "Connected")
+
+            # Six KPI ribbon cards populated cleanly
+            self.assertEqual(win.card_fleet.lbl_val.text(), "2 Targets")
+            self.assertNotEqual(win.card_p95_jitter.lbl_val.text(), "—")
+            self.assertIn("probes/s", win.card_session.lbl_sub.text())
+        finally:
+            win.is_monitoring = False
+            win.close()
+
+    def test_status_filter_chips_inspector_and_rising_edge_events(self):
+        from fping_linux_core import create_host_record
+
+        win = self._make_win()
+        try:
+            win._run_id = 502
+            win.is_monitoring = True
+            win.hosts = ["ok.local", "slow.local", "down.local"]
+            for h in win.hosts:
+                win.host_data[h] = create_host_record(h)
+
+            win._handle_probe_batch(
+                502,
+                [
+                    ("ok.local", ProbeResult("Connected", 10.0, packet_sent=True)),
+                    ("slow.local", ProbeResult("Connected", 175.0, packet_sent=True)),
+                    ("down.local", ProbeResult("No ICMP Reply", packet_sent=True)),
+                ],
+            )
+            win.refresh_dashboard()
+
+            self.assertEqual(win.filter_all_btn.text(), "All (3)")
+            self.assertEqual(win.filter_online_btn.text(), "Online (2)")
+            self.assertEqual(win.filter_degraded_btn.text(), "Degraded (1)")
+            self.assertEqual(win.filter_down_btn.text(), "Down (1)")
+
+            # Rising-edge events: high latency spike on slow.local + down on down.local
+            self.assertEqual(len(win._event_log), 2)
+            self.assertEqual(win.events_table.rowCount(), 2)
+            self.assertIn("Events (2)", win.right_tabs.tabText(2))
+
+            # Filter chips hide non-matching rows
+            win.filter_down_btn.click()
+            row_by_host = {win.table.item(r, 0).text(): r for r in range(win.table.rowCount())}
+            self.assertFalse(win.table.isRowHidden(row_by_host["down.local"]))
+            self.assertTrue(win.table.isRowHidden(row_by_host["ok.local"]))
+            self.assertTrue(win.table.isRowHidden(row_by_host["slow.local"]))
+
+            # Selecting a row populates embedded Inspector
+            win.filter_all_btn.click()
+            win.table.selectRow(row_by_host["ok.local"])
+            self.app.processEvents()
+            self.assertEqual(win.inspector_panel._host, "ok.local")
+            self.assertEqual(win.inspector_panel._val_labels["min"].text(), "10.00 ms")
+        finally:
+            win.is_monitoring = False
+            win.close()
+
+    def test_panels_toggles_compact_density_and_chart_modes(self):
+        from fping_linux_core import create_host_record
+
+        win = self._make_win()
+        try:
+            # Config & Lower Panels collapse and restore cleanly
+            win.toggle_config_btn.click()
+            self.assertTrue(win._config_collapsed)
+            self.assertFalse(win.config_card.isVisible())
+            win.toggle_config_btn.click()
+            self.assertFalse(win._config_collapsed)
+            self.assertTrue(win.config_card.isVisible())
+
+            win.toggle_lower_btn.click()
+            self.assertTrue(win._lower_collapsed)
+            self.assertFalse(win.lower_splitter.isVisible())
+            win.toggle_lower_btn.click()
+            self.assertFalse(win._lower_collapsed)
+
+            # Row density toggle between 22px compact and 30px relaxed
+            self.assertEqual(win.table.verticalHeader().defaultSectionSize(), 22)
+            win.density_btn.click()
+            self.assertEqual(win.table.verticalHeader().defaultSectionSize(), 30)
+            win.density_btn.click()
+            self.assertEqual(win.table.verticalHeader().defaultSectionSize(), 22)
+
+            # Chart TRACE MODE: worst & selected + P95 line toggle
+            win._run_id = 503
+            win.is_monitoring = True
+            win.hosts = [f"10.0.0.{i}" for i in range(1, 16)]
+            batch = []
+            for idx, h in enumerate(win.hosts, start=1):
+                win.host_data[h] = create_host_record(h)
+                batch.append((h, ProbeResult("Connected", float(idx * 5), packet_sent=True)))
+            win._handle_probe_batch(503, batch)
+            win.refresh_dashboard()
+
+            self.assertEqual(len(win.chart.history), 15)
+            win.chart_worst_btn.click()
+            self.assertEqual(len(win.chart.history), 10)
+            self.assertIn("10.0.0.15", win.chart.history)
+            self.assertNotIn("10.0.0.1", win.chart.history)
+
+            win.chart.set_selected_host("10.0.0.3")
+            win.chart_sel_btn.click()
+            self.assertEqual(list(win.chart.history.keys()), ["10.0.0.3"])
+
+            win.p95_toggle_btn.click()
+            self.assertFalse(win.chart._show_p95_line)
+            win.p95_toggle_btn.click()
+            self.assertTrue(win.chart._show_p95_line)
+        finally:
+            win.is_monitoring = False
+            win.close()
+
+
 if __name__ == "__main__":
     unittest.main()
 
