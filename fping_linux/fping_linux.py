@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """
 fping Linux Enhanced - High-Performance Multi-Host Network Monitor (Pure PySide6)
 Native Linux fping Edition
@@ -59,70 +59,70 @@ def _theme_tokens(dark: bool) -> dict[str, str]:
     """Return WCAG-compliant dark/light theme tokens for fping_linux NOC console."""
     if dark:
         return {
-            "bg_main": "#0e1218",
-            "bg_card": "#151b24",
-            "bg_elevated": "#1d2431",
-            "bg_hover": "#273143",
-            "bg_pressed": "#131822",
-            "bg_input": "#11161f",
-            "bg_table": "#11161f",
-            "bg_table_alt": "#151b26",
-            "header_bg": "#1a212e",
-            "text_main": "#f1f5f9",
-            "text_muted": "#9aa4b5",
-            "text_caption": "#8d98aa",
-            "border_subtle": "rgba(255, 255, 255, 0.09)",
-            "border_highlight": "rgba(255, 255, 255, 0.22)",
+            "bg_main": "#121212",
+            "bg_card": "#1c1c1c",
+            "bg_elevated": "#242424",
+            "bg_hover": "#2e2e2e",
+            "bg_pressed": "#181818",
+            "bg_input": "#171717",
+            "bg_table": "#171717",
+            "bg_table_alt": "#1b1b1b",
+            "header_bg": "#202020",
+            "text_main": "#ededed",
+            "text_muted": "#b4b4b4",
+            "text_caption": "#8f8f8f",
+            "border_subtle": "#2e2e2e",
+            "border_highlight": "#454545",
             "border_focus": "#3ecf8e",
-            "grid": "rgba(255, 255, 255, 0.05)",
+            "grid": "rgba(255, 255, 255, 0.04)",
             "status_ok": "#3ecf8e",
             "status_warn": "#fbbf24",
             "status_err": "#fb7185",
-            "status_info": "#38bdf8",
-            "log_bg": "#0a0e14",
-            "log_fg": "#38bdf8",
-            "row_hover": "rgba(255, 255, 255, 0.05)",
-            "row_selected": "rgba(62, 207, 142, 0.20)",
-            "disabled_bg": "#151a22",
-            "disabled_fg": "#7e8899",
-            "scroll_handle": "#2b3446",
-            "scroll_hover": "#424f68",
+            "status_info": "#7dd3fc",
+            "log_bg": "#0e0e0e",
+            "log_fg": "#3ecf8e",
+            "row_hover": "rgba(255, 255, 255, 0.04)",
+            "row_selected": "rgba(62, 207, 142, 0.18)",
+            "disabled_bg": "#1a1a1a",
+            "disabled_fg": "#6b6b6b",
+            "scroll_handle": "#2e2e2e",
+            "scroll_hover": "#454545",
             "accent": "#3ecf8e",
-            "accent_hover": "#34b27b",
-            "accent_pressed": "#2a9666",
+            "accent_hover": "#4ade80",
+            "accent_pressed": "#24b47e",
         }
     return {
-        "bg_main": "#f4f6f9",
+        "bg_main": "#f4f5f4",
         "bg_card": "#ffffff",
-        "bg_elevated": "#eef2f6",
-        "bg_hover": "#e2e8f0",
-        "bg_pressed": "#cbd5e1",
+        "bg_elevated": "#f5f6f5",
+        "bg_hover": "#e9ece9",
+        "bg_pressed": "#dde1de",
         "bg_input": "#ffffff",
         "bg_table": "#ffffff",
-        "bg_table_alt": "#f8fafc",
-        "header_bg": "#f1f5f9",
-        "text_main": "#0f172a",
-        "text_muted": "#525e70",
-        "text_caption": "#5b6677",
-        "border_subtle": "rgba(15, 23, 42, 0.10)",
-        "border_highlight": "rgba(15, 23, 42, 0.22)",
-        "border_focus": "#059669",
+        "bg_table_alt": "#f9faf9",
+        "header_bg": "#f1f3f1",
+        "text_main": "#171717",
+        "text_muted": "#4d4d4d",
+        "text_caption": "#6b6b6b",
+        "border_subtle": "#e2e5e2",
+        "border_highlight": "#b9c0bb",
+        "border_focus": "#24b47e",
         "grid": "rgba(15, 23, 42, 0.05)",
-        "status_ok": "#059669",
+        "status_ok": "#16794f",
         "status_warn": "#b45309",
         "status_err": "#be123c",
-        "status_info": "#0284c7",
+        "status_info": "#0369a1",
         "log_bg": "#ffffff",
-        "log_fg": "#0284c7",
+        "log_fg": "#16794f",
         "row_hover": "rgba(15, 23, 42, 0.04)",
-        "row_selected": "rgba(5, 150, 105, 0.14)",
-        "disabled_bg": "#e2e8f0",
-        "disabled_fg": "#64748b",
-        "scroll_handle": "#cbd5e1",
-        "scroll_hover": "#94a3b8",
-        "accent": "#059669",
-        "accent_hover": "#047857",
-        "accent_pressed": "#065f46",
+        "row_selected": "rgba(36, 180, 126, 0.14)",
+        "disabled_bg": "#ebedeb",
+        "disabled_fg": "#8a8f8b",
+        "scroll_handle": "#cfd5d1",
+        "scroll_hover": "#a9b2ac",
+        "accent": "#24b47e",
+        "accent_hover": "#1f9d6b",
+        "accent_pressed": "#178a5c",
     }
 
 
@@ -448,19 +448,19 @@ class HostDetailDialog(QDialog):
 
     def _apply_style(self):
         dark = self._dark
-        bg = "#14171f" if dark else "#f8f9fa"
-        surface = "#1c202b" if dark else "#ffffff"
-        cell_bg = "#242938" if dark else "#f1f3f5"
+        bg = "#121212" if dark else "#f4f5f4"
+        surface = "#1c1c1c" if dark else "#ffffff"
+        cell_bg = "#242424" if dark else "#f1f3f5"
         text = "#f4f4f5" if dark else "#18181b"
         muted = "#9ca3af" if dark else "#52525b"
         border = "rgba(255, 255, 255, 0.08)" if dark else "rgba(0, 0, 0, 0.08)"
-        border_highlight = "rgba(62, 207, 142, 0.28)" if dark else "rgba(22, 163, 74, 0.25)"
-        btn_bg = "#242938" if dark else "#f1f3f5"
+        border_highlight = "rgba(62, 207, 142, 0.30)" if dark else "rgba(36, 180, 126, 0.35)"
+        btn_bg = "#242424" if dark else "#f1f3f5"
         self.setStyleSheet(f"""
             QDialog {{
                 background-color: {bg};
                 color: {text};
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "Ubuntu", "Liberation Sans", "DejaVu Sans", sans-serif;
+                font-family: "Inter", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", "Ubuntu", "Liberation Sans", "DejaVu Sans", sans-serif;
             }}
             QLabel#badgeLabel {{
                 background-color: {"rgba(62, 207, 142, 0.15)" if dark else "#dcfce7"};
@@ -524,8 +524,8 @@ class HostDetailDialog(QDialog):
                 background: transparent;
             }}
             QTextEdit {{
-                background-color: {"#0a0c0f" if dark else "#ffffff"};
-                color: {"#00e5ff" if dark else "#0284c7"};
+                background-color: {"#000000" if dark else "#ffffff"};
+                color: {"#3ecf8e" if dark else "#0f7a52"};
                 border: 1px solid {border};
                 border-radius: 7px;
                 padding: 10px;
@@ -859,23 +859,23 @@ class DNSIssuesDialog(QDialog):
 
     def _apply_style(self):
         dark = self._dark
-        bg = "#14171f" if dark else "#f8fafc"
-        surface = "#1c202b" if dark else "#ffffff"
-        elevated = "#242938" if dark else "#f1f5f9"
+        bg = "#121212" if dark else "#f4f5f4"
+        surface = "#1c1c1c" if dark else "#ffffff"
+        elevated = "#242424" if dark else "#f1f5f9"
         text = "#ededed" if dark else "#0f172a"
         muted = "#8c94a0" if dark else "#64748b"
         border = "rgba(255, 255, 255, 0.08)" if dark else "rgba(15, 23, 42, 0.08)"
         border_highlight = "rgba(255, 255, 255, 0.16)" if dark else "rgba(15, 23, 42, 0.16)"
         header_bg = "#212634" if dark else "#f1f5f9"
         grid = "rgba(255, 255, 255, 0.04)" if dark else "rgba(15, 23, 42, 0.04)"
-        primary = "#3ecf8e" if dark else "#059669"
-        primary_hover = "#34b27b" if dark else "#047857"
+        primary = "#3ecf8e" if dark else "#24b47e"
+        primary_hover = "#4ade80" if dark else "#1f9d6b"
 
         self.setStyleSheet(f"""
             QDialog {{
                 background-color: {bg};
                 color: {text};
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "Ubuntu", "Liberation Sans", "DejaVu Sans", sans-serif;
+                font-family: "Inter", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", "Ubuntu", "Liberation Sans", "DejaVu Sans", sans-serif;
             }}
             QLabel#badgeLabel {{
                 background-color: {"rgba(251, 191, 36, 0.12)" if dark else "#fef3c7"};
@@ -982,7 +982,7 @@ class LatencyChart(QWidget):
     MAX_HOSTS = 20
     COLORS_DARK = [
         "#3ecf8e",  # 1. Supabase Emerald
-        "#00e5ff",  # 2. Cyber Cyan
+        "#4cc38a",  # 2. Signal Green
         "#fbbf24",  # 3. Warm Amber
         "#f43f5e",  # 4. Precision Rose
         "#a855f7",  # 5. Vivid Purple
@@ -1003,7 +1003,7 @@ class LatencyChart(QWidget):
         "#94a3b8",  # 20. Crisp Slate
     ]
     COLORS_LIGHT = [
-        "#059669",  # 1. Deep Emerald
+        "#24b47e",  # 1. Deep Emerald
         "#0891b2",  # 2. Deep Cyan
         "#d97706",  # 3. Warm Amber
         "#e11d48",  # 4. Precision Rose
@@ -1835,11 +1835,11 @@ class BrandIconWidget(QWidget):
         # Rounded squircle background with adaptive theme gradient
         grad = QLinearGradient(0, 0, w, h)
         if dark:
-            grad.setColorAt(0.0, QColor("#242938"))
-            grad.setColorAt(1.0, QColor("#14171f"))
-            border_pen = QPen(QColor(62, 207, 142, 90), 1.2)
-            ring_pen1 = QPen(QColor(62, 207, 142, 45), 1)
-            ring_pen2 = QPen(QColor(62, 207, 142, 85), 1)
+            grad.setColorAt(0.0, QColor("#242424"))
+            grad.setColorAt(1.0, QColor("#121212"))
+            border_pen = QPen(QColor(62, 207, 142, 100), 1.2)
+            ring_pen1 = QPen(QColor(62, 207, 142, 50), 1)
+            ring_pen2 = QPen(QColor(62, 207, 142, 90), 1)
             cross_pen = QPen(QColor(0, 229, 255, 130), 1)
             center_color = QColor("#3ecf8e")
         else:
@@ -1849,7 +1849,7 @@ class BrandIconWidget(QWidget):
             ring_pen1 = QPen(QColor(5, 150, 105, 45), 1)
             ring_pen2 = QPen(QColor(5, 150, 105, 80), 1)
             cross_pen = QPen(QColor(8, 145, 178, 120), 1)
-            center_color = QColor("#059669")
+            center_color = QColor("#24b47e")
 
         painter.setBrush(QBrush(grad))
         painter.setPen(border_pen)
@@ -1884,7 +1884,7 @@ class CardFrame(QFrame):
 class MetricCard(QFrame):
     """Compact high-density NOC KPI stat card with left accent bar."""
 
-    def __init__(self, title: str, value: str = "—", subtitle: str = "", accent_color: str = "#3ecf8e", parent=None):
+    def __init__(self, title: str, value: str = "—", subtitle: str = "", accent_color: str = "#ffffff", parent=None):
         super().__init__(parent)
         self.setObjectName("metricCard")
         self.setFrameShape(QFrame.NoFrame)
@@ -2120,7 +2120,7 @@ class PingMonitorApp(QMainWindow):
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(6)
         self.card_fleet = MetricCard("Targets", "0 Targets", "Awaiting start", accent_color="#3ecf8e")
-        self.card_reachability = MetricCard("Reachability", "100%", "0 up · 0 degraded", accent_color="#00e5ff")
+        self.card_reachability = MetricCard("Reachability", "100%", "0 up · 0 degraded", accent_color="#4cc38a")
         self.card_latency = MetricCard("Average RTT", "—", "Min / Max —", accent_color="#38bdf8")
         self.card_p95_jitter = MetricCard("P95 / Jitter", "—", "Avg jitter — ms", accent_color="#fbbf24")
         self.card_loss = MetricCard("ICMP Loss", "0.0%", "0 dropped / 0 sent", accent_color="#fb7185")
@@ -2775,15 +2775,15 @@ class PingMonitorApp(QMainWindow):
             primary = "#f43f5e" if dark else "#e11d48"
             primary_hover = "#e11d48" if dark else "#be123c"
             btn_text = "■ Stop fping"
-            btn_fg = "#ffffff"
+            btn_fg = "#171717"
         else:
-            primary = "#3ecf8e" if dark else "#059669"
-            primary_hover = "#34b27b" if dark else "#047857"
+            primary = "#3ecf8e" if dark else "#24b47e"
+            primary_hover = "#4ade80" if dark else "#1f9d6b"
             btn_text = "▶ Start fping"
-            btn_fg = "#0b0d11" if dark else "#ffffff"
+            btn_fg = "#171717"
         self.start_btn.setText(btn_text)
 
-        font_stack = '-apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "Ubuntu", "Liberation Sans", "DejaVu Sans", sans-serif'
+        font_stack = '"Inter", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", "Ubuntu", "Liberation Sans", "DejaVu Sans", sans-serif'
         mono_font_stack = '"JetBrains Mono", "Ubuntu Mono", "Liberation Mono", "DejaVu Sans Mono", "Consolas", monospace'
 
         qss = f"""
@@ -2797,12 +2797,12 @@ class PingMonitorApp(QMainWindow):
             background-color: {bg_card};
             color: {text_main};
             border: 1px solid {border_subtle};
-            border-radius: 9px;
+            border-radius: 12px;
         }}
         QFrame#metricCard {{
             background-color: {bg_card};
             border: 1px solid {border_subtle};
-            border-radius: 8px;
+            border-radius: 10px;
         }}
         QLabel#metricTitle {{
             color: {text_caption};
@@ -2841,9 +2841,9 @@ class PingMonitorApp(QMainWindow):
             color: {text_main};
         }}
         QLabel#nocBadge {{
-            background-color: {"rgba(62, 207, 142, 0.12)" if dark else "#dcfce7"};
-            color: {"#3ecf8e" if dark else "#15803d"};
-            border: 1px solid {"rgba(62, 207, 142, 0.35)" if dark else "#86efac"};
+            background-color: {"rgba(62, 207, 142, 0.12)" if dark else "#e3f6ed"};
+            color: {"#3ecf8e" if dark else "#0f7a52"};
+            border: 1px solid {"rgba(62, 207, 142, 0.35)" if dark else "#a7e3c8"};
             border-radius: 4px;
             padding: 1px 6px;
             font-size: 9px;
@@ -2851,9 +2851,9 @@ class PingMonitorApp(QMainWindow):
             letter-spacing: 0.6px;
         }}
         QLabel#linuxBadge {{
-            background-color: {"rgba(0, 229, 255, 0.10)" if dark else "#e0f2fe"};
-            color: {"#00e5ff" if dark else "#0369a1"};
-            border: 1px solid {"rgba(0, 229, 255, 0.28)" if dark else "#7dd3fc"};
+            background-color: {"rgba(125, 211, 252, 0.10)" if dark else "#e0f2fe"};
+            color: {"#7dd3fc" if dark else "#0369a1"};
+            border: 1px solid {"rgba(125, 211, 252, 0.28)" if dark else "#7dd3fc"};
             border-radius: 4px;
             padding: 1px 6px;
             font-size: 9px;
@@ -2910,7 +2910,7 @@ class PingMonitorApp(QMainWindow):
             font-size: 12px;
         }}
         QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
-            border: 2px solid {border_focus};
+            border: 1px solid {border_focus};
         }}
         QLineEdit#searchBox {{
             padding: 3px 8px;
@@ -3004,8 +3004,8 @@ class PingMonitorApp(QMainWindow):
             border-color: {border_highlight};
         }}
         QPushButton#filterChipBtn:checked {{
-            background-color: {"rgba(62, 207, 142, 0.20)" if dark else "#dcfce7"};
-            color: {"#6ee7b7" if dark else "#065f46"};
+            background-color: {"rgba(62, 207, 142, 0.18)" if dark else "#e3f6ed"};
+            color: {"#3ecf8e" if dark else "#0f7a52"};
             border: 1px solid {t["accent"]};
         }}
         QTabWidget#nocTabs::pane {{
@@ -3063,7 +3063,7 @@ class PingMonitorApp(QMainWindow):
             outline: none;
         }}
         QTableWidget:focus {{
-            border: 2px solid {border_focus};
+            border: 1px solid {border_focus};
         }}
         QTableWidget::item {{
             color: {text_main};
@@ -3165,7 +3165,7 @@ class PingMonitorApp(QMainWindow):
             ]
             if not down_hosts:
                 self.down_summary_label.setStyleSheet(
-                    f"color: {'#3ecf8e' if dark else '#059669'}; font-weight: 600; background: transparent;"
+                    f"color: {'#3ecf8e' if dark else '#0f7a52'}; font-weight: 600; background: transparent;"
                 )
             else:
                 self.down_summary_label.setStyleSheet(
@@ -3290,7 +3290,7 @@ class PingMonitorApp(QMainWindow):
                     }
                     QPushButton#dnsIssuesBtn:hover {
                         background-color: #242b35;
-                        color: #ededed;
+                        color: #3ecf8e;
                         border-color: rgba(255, 255, 255, 0.16);
                     }
                 """)
